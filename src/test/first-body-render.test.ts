@@ -102,14 +102,34 @@ test("built-in shapes render in the viewer and design studio", { timeout: 120000
     const browser = await puppeteer.launch({
       executablePath: process.env.CHROME_PATH ?? "/usr/bin/google-chrome",
       headless: true,
-      args: ["--no-sandbox", "--disable-setuid-sandbox"],
+      args: [
+        "--no-sandbox",
+        "--enable-webgl",
+        "--ignore-gpu-blocklist",
+        "--use-gl=angle",
+        "--use-angle=swiftshader",
+        "--enable-unsafe-swiftshader",
+      ],
     });
     try {
       const page = await browser.newPage();
+      const pageErrors: string[] = [];
+      page.on("pageerror", (e: any) => pageErrors.push(String(e)));
+      page.on("console", (msg) => {
+        if (msg.type() === "error") pageErrors.push(msg.text());
+      });
       // render.html keeps drawing too, so wait for the page itself and then for the render
       // to finish, with time to spare on a slow machine.
       await page.goto(`${base}/render.html?w=320&h=200`, { waitUntil: "domcontentloaded", timeout: 60000 });
-      await page.waitForFunction("window.__rendered === true", { timeout: 60000 });
+      try {
+        await page.waitForFunction("window.__rendered === true", { timeout: 60000 });
+      } catch (error) {
+        const state = await page.evaluate(() => ({
+          rendered: (window as any).__rendered === true,
+          viewer: (window as any).__worldViewer?.getState?.() ?? null,
+        })).catch(() => null);
+        throw new Error(`render did not finish within 60000ms. Page errors: ${pageErrors.join(" | ") || "none"}. Page state: ${JSON.stringify(state)}. Original error: ${String(error)}`);
+      }
       const result = (await page.evaluate(`(async () => {
         const THREE = await import("three");
         const { buildScene } = await import("/scene.js");
