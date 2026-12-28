@@ -1,0 +1,220 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>wackyworld viewer</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #111; font-family: system-ui, sans-serif; overflow: hidden; overscroll-behavior: none; }
+  body { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+  canvas { display: block; touch-action: none; user-select: none; -webkit-user-select: none; }
+  #chat #messages { touch-action: pan-y; }
+  #hud { position: absolute; top: calc(0.5rem + env(safe-area-inset-top)); left: calc(0.5rem + env(safe-area-inset-left)); display: flex; flex-direction: column; align-items: flex-start; gap: 0.4rem; pointer-events: none; z-index: 16; }
+  #hud > * { pointer-events: auto; }
+  #motion-toggle {
+    padding: 0.35rem 0.7rem; border-radius: 6px; border: 1px solid rgba(255,255,255,0.18);
+    background: rgba(20,20,20,0.85); color: #aaa; font-size: 0.8rem; cursor: pointer;
+  }
+  #motion-toggle.motion-active { background: #2a66c7; color: #fff; border-color: #2a66c7; }
+  #agents, #chat, #inspect {
+    background: rgba(20,20,20,0.85); color: #eee; padding: 0.5rem 0.75rem; border-radius: 6px;
+    font-size: 0.85rem; max-width: 260px;
+  }
+  #agents ul, #chat #messages { list-style: none; margin: 0.25rem 0; padding: 0; max-height: 180px; overflow-y: auto; }
+  #agents li { cursor: pointer; padding: 2px 0; }
+  #agents li:hover { text-decoration: underline; }
+  #chat { position: absolute; bottom: calc(0.5rem + env(safe-area-inset-bottom)); left: calc(0.5rem + env(safe-area-inset-left)); width: 280px; z-index: 15; }
+  #inspect { position: absolute; bottom: calc(0.5rem + env(safe-area-inset-bottom)); right: calc(0.5rem + env(safe-area-inset-right)); display: none; z-index: 15; }
+  #help { position: absolute; bottom: 0.5rem; left: 50%; transform: translateX(-50%); color: #ccc; font-size: 0.75rem; text-shadow: 0 1px 2px rgba(0,0,0,0.75); }
+
+  /* Lift chat & inspect above the bottom replay timeline bar so the timeline never
+     covers the chat box (desktop or phone). */
+  body.replay-active #chat,
+  body.replay-active #inspect {
+    bottom: calc(var(--replay-bar-h, 128px) + 0.75rem + env(safe-area-inset-bottom));
+  }
+  body.replay-active #help { display: none; }
+  @media (max-width: 600px) {
+    #chat { width: min(240px, calc(100vw - 1rem)); }
+    body.replay-active #chat #messages { max-height: 110px; }
+  }
+
+  /* ---- Tabs: the world view and the replay timeline. ---- */
+  #tabs { position: absolute; top: calc(0.5rem + env(safe-area-inset-top)); right: calc(0.5rem + env(safe-area-inset-right)); display: flex; gap: 4px; z-index: 20; }
+  #tabs button { padding: 0.4rem 0.8rem; border-radius: 6px; border: none; background: rgba(20,20,20,0.85); color: #aaa; font-size: 0.85rem; }
+  #tabs button.tab-active { background: #2a66c7; color: #fff; }
+
+  /* ---- Replay tab: a bottom timeline bar over the same 3D view/camera viewer.js
+     already owns - playback needs the live scene/camera, just fed a different data
+     source. */
+  #replay-bar {
+    display: none; position: fixed; left: 0; right: 0; bottom: 0; z-index: 25;
+    background: rgba(10,10,12,0.92); color: #eee; padding: 0.5rem 0.75rem;
+    font-family: system-ui, sans-serif; font-size: 0.8rem;
+  }
+  #replay-bar.replay-open { display: block; }
+  #replay-bar { padding-bottom: calc(0.5rem + env(safe-area-inset-bottom)); }
+  .replay-track { position: relative; height: 22px; margin-bottom: 0.3rem; }
+  .replay-scrubber { width: 100%; position: absolute; top: 6px; left: 0; margin: 0; }
+  .replay-marks { position: relative; height: 10px; }
+  .replay-mark {
+    position: absolute; top: 0; width: 4px; height: 10px; border-radius: 2px; cursor: pointer; transform: translateX(-2px);
+  }
+  .replay-round-mark {
+    position: absolute; top: -2px; width: 2px; height: 14px; background: #fff; opacity: 0.6; cursor: pointer; transform: translateX(-1px);
+  }
+  .replay-controls { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .replay-controls button { background: #1c1c1e; color: #eee; border: 1px solid #444; border-radius: 4px; padding: 3px 8px; }
+  .replay-speed { background: #1c1c1e; color: #eee; border: 1px solid #444; border-radius: 4px; }
+  .replay-live-btn { background: #2a66c7 !important; border-color: #2a66c7 !important; }
+  .replay-eye-btn:disabled { opacity: 0.4; }
+  .replay-step-label { color: #9ad; margin-left: 0.5rem; }
+  .replay-datetime { color: #ccc; margin-left: 0.5rem; }
+  .replay-history {
+    position: absolute; bottom: 100%; right: 0.75rem; width: 260px; background: rgba(20,20,20,0.97);
+    border: 1px solid #333; border-radius: 6px; padding: 0.5rem; margin-bottom: 0.4rem;
+  }
+  .replay-history-row { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-size: 0.75rem; padding: 2px 0; border-bottom: 1px solid #222; }
+  .replay-history-row button { font-size: 0.7rem; }
+  .replay-history-btn { margin-left: 6px; font-size: 0.7rem; }
+  .replay-history-close { float: right; background: transparent; border: none; color: #eee; font-size: 1rem; }
+
+  /* ---- Phone touch controls. Hidden unless the page is in
+     touch mode (body.touch-ui, set by viewer.js from coarse-pointer detection or ?touch=1).
+     The island-reset button sits bottom-right, chat bottom-left, so they never overlap;
+     when the replay timeline is open it rises above it like the chat does. ---- */
+  #touch-controls { display: none; }
+  body.touch-ui #touch-controls { display: block; }
+  body.touch-ui #help { display: none; }
+  #touch-reset {
+    position: fixed; right: calc(1rem + env(safe-area-inset-right)); bottom: calc(1rem + env(safe-area-inset-bottom));
+    width: 56px; height: 56px; border-radius: 50%; border: 2px solid rgba(255,255,255,0.35);
+    background: rgba(20,20,20,0.55); color: #fff; font-size: 1.4rem; z-index: 18;
+    touch-action: none; padding: 0;
+  }
+  body.replay-active #touch-reset { bottom: calc(var(--replay-bar-h, 0px) + 1rem + env(safe-area-inset-bottom)); }
+  /* On touch phones the inspect card moves to the top-right so it can never sit under the stick. */
+  body.touch-ui #inspect { top: calc(3.5rem + env(safe-area-inset-top)); bottom: auto; }
+  /* Keep chat clear of the stick in portrait: never wider than 42vw on small screens. */
+  body.touch-ui #chat { max-width: 42vw; }
+
+  /* Thumb-sized timeline, play, step, speed and live controls on touch phones. */
+  @media (pointer: coarse), (max-width: 600px) {
+    .replay-controls button, .replay-speed { min-height: 44px; min-width: 44px; padding: 8px 10px; font-size: 0.95rem; }
+    .replay-track { height: 40px; }
+    .replay-scrubber { top: 10px; height: 32px; touch-action: pan-x; }
+    #replay-bar { font-size: 0.9rem; }
+    #tabs button { min-height: 44px; min-width: 44px; }
+    #motion-toggle { min-height: 44px; padding: 0.4rem 0.8rem; font-size: 0.85rem; }
+  }
+
+  @media (max-width: 520px) {
+    #replay-bar { padding: 0.4rem 0.5rem; }
+    .replay-controls { gap: 4px; }
+    .replay-controls button, .replay-speed { padding: 5px 7px; }
+    .replay-step-label, .replay-datetime { display: block; margin-left: 0; width: 100%; }
+    .replay-history { width: calc(100vw - 2rem); right: 0.5rem; }
+  }
+
+  #chat { cursor: pointer; }
+  #chat-panel {
+    display: none; position: fixed; inset: 0; z-index: 35; background: rgba(10,10,12,0.98); color: #eee;
+    flex-direction: column; padding: 0.75rem; font-family: system-ui, sans-serif;
+  }
+  #chat-panel.chat-open { display: flex; }
+  .chat-full-header { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; }
+  .chat-close {
+    min-width: 44px; min-height: 44px; border: 1px solid #555; border-radius: 6px;
+    background: #1c1c1e; color: #eee; font-size: 1.2rem; cursor: pointer;
+  }
+  .chat-full-messages { flex: 1; overflow-y: auto; touch-action: pan-y; padding: 0.5rem 0; }
+  .chat-full-msg { padding: 0.45rem 0; border-bottom: 1px solid #222; }
+  .chat-full-head { display: flex; align-items: baseline; gap: 0.5rem; flex-wrap: wrap; }
+  .chat-name {
+    background: none; border: none; padding: 0; color: inherit; font: inherit; cursor: pointer; text-align: left;
+  }
+  .chat-name:hover { text-decoration: underline; }
+  .chat-full-meta { color: #9ad; font-size: 0.75rem; }
+  .chat-full-text { white-space: pre-wrap; word-break: break-word; user-select: text; -webkit-user-select: text; }
+  @media (max-width: 520px) {
+    #chat-panel { padding: 0.5rem; }
+  }
+
+</style>
+</head>
+<body>
+<div id="hud">
+  <div id="agents"><strong>Agents</strong><ul id="agent-list"></ul></div>
+  <button id="motion-toggle" type="button" aria-pressed="true" title="Toggle gentle motion">Motion: On</button>
+</div>
+<div id="tabs">
+  <button id="tab-world" class="tab-active">World</button>
+  <button id="tab-replay">Replay</button>
+</div>
+<div id="chat">
+  <strong>Chat (watch-only)</strong>
+  <ul id="messages"></ul>
+</div>
+<div id="chat-panel"></div>
+<div id="inspect"></div>
+<div id="replay-bar"></div>
+<div id="touch-controls">
+  <button id="touch-reset" aria-label="show whole island">⛶</button>
+</div>
+<div id="help">WASD move, mouse look (click canvas), space/shift up/down, wheel = speed</div>
+<script type="importmap">
+{ "imports": {
+  "three": "/node_modules/three/build/three.module.js",
+  "three/addons/": "/node_modules/three/examples/jsm/"
+} }
+</script>
+<script type="module" src="/viewer.js"></script>
+<script type="module">
+  import { initReplay } from "/replay.js";
+
+  const replay = initReplay();
+
+  // One small coordinator for the two tabs - replay.js only knows how to open and close
+  // itself; which tab is active and switching between them lives here.
+  const tabButtons = {
+    world: document.getElementById("tab-world"),
+    replay: document.getElementById("tab-replay"),
+  };
+  const replayBar = document.getElementById("replay-bar");
+  function syncReplayBarHeight() {
+    if (!replayBar.classList.contains("replay-open")) return;
+    const h = Math.ceil(replayBar.getBoundingClientRect().height);
+    if (h > 0) document.documentElement.style.setProperty("--replay-bar-h", `${h}px`);
+  }
+  if (typeof ResizeObserver !== "undefined") {
+    new ResizeObserver(syncReplayBarHeight).observe(replayBar);
+  }
+  if (typeof MutationObserver !== "undefined") {
+    new MutationObserver(() => requestAnimationFrame(syncReplayBarHeight)).observe(replayBar, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+    });
+  }
+  window.addEventListener("resize", syncReplayBarHeight);
+  window.addEventListener("replay-bar-resize", () => requestAnimationFrame(syncReplayBarHeight));
+
+  function setTab(which) {
+    for (const [name, btn] of Object.entries(tabButtons)) {
+      btn.classList.toggle("tab-active", name === which);
+    }
+    replayBar.classList.toggle("replay-open", which === "replay");
+    document.body.classList.toggle("replay-active", which === "replay");
+    if (which === "replay") {
+      replay.open();
+      requestAnimationFrame(syncReplayBarHeight);
+    } else {
+      replay.close();
+    }
+  }
+  tabButtons.world.addEventListener("click", () => setTab("world"));
+  tabButtons.replay.addEventListener("click", () => setTab("replay"));
+  document.addEventListener("set-tab", (e) => setTab(e.detail));
+</script>
+</body>
+</html>

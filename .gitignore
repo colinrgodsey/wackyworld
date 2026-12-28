@@ -1,0 +1,12 @@
+# Dependencies and build output
+node_modules/
+dist/
+
+# Runtime state: database, uploaded models, renders, agent tokens
+data/
+tokens/
+
+# Local credentials and logs
+.world-admin-token
+.world-token
+*.log

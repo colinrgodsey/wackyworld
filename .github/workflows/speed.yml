@@ -1,0 +1,30 @@
+name: Speed test
+
+# A frame-rate measurement depends on how busy the machine is, so it is not part of the
+# required check: it runs only when asked for (this workflow, or locally with
+# WORLD_SPEED_TESTS=1).
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 6 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  frame-rate:
+    name: Phone frame rate (not required)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Frame-rate measurement
+        env:
+          WORLD_CHROME_NO_SANDBOX: "1"
+          WORLD_SPEED_TESTS: "1"
+        run: node --test dist/test/gentle-motion.test.js

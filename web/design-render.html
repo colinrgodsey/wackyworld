@@ -1,0 +1,490 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; padding: 0; background: #edf0f5; overflow: hidden; }
+  canvas#sheet { display: block; }
+</style>
+</head>
+<body>
+<canvas id="sheet"></canvas>
+<script type="importmap">
+{ "imports": {
+  "three": "/node_modules/three/build/three.module.js",
+  "three/addons/": "/node_modules/three/examples/jsm/"
+} }
+</script>
+<script type="module">
+import * as THREE from "three";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { buildSign } from "/scene.js";
+
+const loader = new GLTFLoader();
+const PERSON_HEIGHT = 1.75;
+const POINT_LIGHT_DECAY = 1.35;
+const POINT_LIGHT_INTENSITY_SCALE = 8.0;
+
+function loadGltf(url) {
+  return new Promise((resolve, reject) => loader.load(url, resolve, undefined, reject));
+}
+
+function makePersonFigure() {
+  const group = new THREE.Group();
+  const mat = new THREE.MeshStandardMaterial({ color: 0x5c6f86, roughness: 0.72, metalness: 0.05 });
+
+  // Simple, unmistakable 1.75m human silhouette standing cleanly on y = 0.
+  const legGeo = new THREE.CylinderGeometry(0.075, 0.065, 0.82, 10);
+  const leftLeg = new THREE.Mesh(legGeo, mat);
+  leftLeg.position.set(-0.11, 0.41, 0);
+  group.add(leftLeg);
+  const rightLeg = new THREE.Mesh(legGeo, mat);
+  rightLeg.position.set(0.11, 0.41, 0);
+  group.add(rightLeg);
+
+  const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.18, 0.36, 6, 12), mat);
+  torso.position.set(0, 1.12, 0);
+  group.add(torso);
+
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.13, 14, 10), mat);
+  head.position.set(0, 1.62, 0);
+  group.add(head);
+
+  group.traverse((o) => {
+    if (o.isMesh) {
+      o.castShadow = true;
+      o.receiveShadow = true;
+    }
+  });
+  return group;
+}
+
+function makeGlowOrb(light) {
+  const group = new THREE.Group();
+  const coreRadius = Math.min(0.24, Math.max(0.1, 0.07 + light.strength * 0.035));
+  const haloRadius = coreRadius * (2.4 + Math.min(1.2, light.reach * 0.04));
+  const core = new THREE.Mesh(
+    new THREE.SphereGeometry(coreRadius, 12, 10),
+    new THREE.MeshBasicMaterial({ color: new THREE.Color(light.color), transparent: true, opacity: 0.92, depthWrite: false }),
+  );
+  const halo = new THREE.Mesh(
+    new THREE.SphereGeometry(haloRadius, 14, 10),
+    new THREE.MeshBasicMaterial({
+      color: new THREE.Color(light.color),
+      transparent: true,
+      opacity: 0.38,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+  );
+  group.add(core, halo);
+  return group;
+}
+
+/** Builds a design mesh scaled to its true natural size and resting on y = 0, centered on X/Z. */
+async function buildDesignObject(design) {
+  let inner;
+  if (design.kind === "shape") {
+    const size = design.naturalSize;
+    const material = new THREE.MeshStandardMaterial({ color: design.color || 0x8888ff, roughness: 0.65 });
+    let geometry;
+    if (design.shapeKind === "box") geometry = new THREE.BoxGeometry(size.x, size.y, size.z);
+    else if (design.shapeKind === "ball") geometry = new THREE.SphereGeometry(Math.max(size.x, size.y, size.z) / 2, 24, 16);
+    else if (design.shapeKind === "cylinder") geometry = new THREE.CylinderGeometry(Math.max(size.x, size.z) / 2, Math.max(size.x, size.z) / 2, size.y, 24);
+    else if (design.shapeKind === "cone") geometry = new THREE.ConeGeometry(Math.max(size.x, size.z) / 2, size.y, 24);
+    else {
+      const radius = Math.min(size.x, size.z) / 2;
+      geometry = new THREE.CapsuleGeometry(radius, Math.max(0.05, size.y - 2 * radius), 8, 16);
+    }
+    inner = new THREE.Mesh(geometry, material);
+  } else if (design.kind === "sign") {
+    inner = buildSign({
+      color: "#8a5a2b",
+      sizeX: design.naturalSize.x,
+      sizeY: design.naturalSize.y,
+      sizeZ: design.naturalSize.z,
+      signText: "Wooden sign",
+    });
+  } else if (design.glbUrl) {
+    try {
+      const gltf = await loadGltf(design.glbUrl);
+      inner = gltf.scene.clone(true);
+    } catch {
+      inner = new THREE.Mesh(
+        new THREE.BoxGeometry(
+          Math.max(0.1, design.naturalSize.x),
+          Math.max(0.1, design.naturalSize.y),
+          Math.max(0.1, design.naturalSize.z),
+        ),
+        new THREE.MeshStandardMaterial({ color: 0x999999, roughness: 0.7 }),
+      );
+    }
+  } else {
+    inner = new THREE.Mesh(
+      new THREE.BoxGeometry(1, 1, 1),
+      new THREE.MeshStandardMaterial({ color: 0x999999, roughness: 0.7 }),
+    );
+  }
+
+  // Scale to natural height (same convention as normalizeImportedMesh in scene.js)
+  // while keeping X/Z proportional, then rest cleanly on y = 0 and center X/Z.
+  const rawBox = new THREE.Box3().setFromObject(inner);
+  const rawSize = new THREE.Vector3();
+  rawBox.getSize(rawSize);
+  if (design.kind === "model" && rawSize.y > 0.0001 && design.naturalSize.y > 0.0001) {
+    inner.scale.multiplyScalar(design.naturalSize.y / rawSize.y);
+  }
+  const scaledBox = new THREE.Box3().setFromObject(inner);
+  const center = new THREE.Vector3();
+  scaledBox.getCenter(center);
+  inner.position.x -= center.x;
+  inner.position.z -= center.z;
+  inner.position.y -= scaledBox.min.y;
+
+  const wrapper = new THREE.Group();
+  wrapper.add(inner);
+  wrapper.traverse((o) => {
+    if (o.isMesh) {
+      o.castShadow = true;
+      o.receiveShadow = true;
+    }
+  });
+  const finalBox = new THREE.Box3().setFromObject(wrapper);
+  const finalSize = new THREE.Vector3();
+  finalBox.getSize(finalSize);
+  return { object: wrapper, box: finalBox, size: finalSize };
+}
+
+function makeStudioScene(dark, floorRadius) {
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(dark ? 0x0d1526 : 0xedf0f5);
+
+  const floor = new THREE.Mesh(
+    new THREE.CircleGeometry(floorRadius, 48),
+    new THREE.MeshStandardMaterial({
+      color: dark ? 0x1a2438 : 0xdce2ec,
+      roughness: 0.92,
+      metalness: 0.0,
+    }),
+  );
+  floor.rotation.x = -Math.PI / 2;
+  floor.position.y = -0.002;
+  floor.receiveShadow = true;
+  scene.add(floor);
+
+  const gridSize = Math.max(4, Math.ceil(floorRadius * 1.4));
+  const grid = new THREE.GridHelper(
+    gridSize,
+    Math.min(24, Math.max(4, gridSize)),
+    dark ? 0x263552 : 0xb8c3d4,
+    dark ? 0x1d2942 : 0xcbd3e0,
+  );
+  grid.position.y = 0.001;
+  scene.add(grid);
+
+  if (dark) {
+    scene.add(new THREE.HemisphereLight(0x3a527a, 0x141c2c, 0.34));
+    const moon = new THREE.DirectionalLight(0x8aa8d6, 0.28);
+    moon.position.set(-10, 14, 10);
+    scene.add(moon);
+  } else {
+    // Even studio 3-point lighting so every colour and silhouette reads cleanly.
+    scene.add(new THREE.HemisphereLight(0xffffff, 0xc8d0dc, 1.05));
+    const key = new THREE.DirectionalLight(0xfffaf0, 1.15);
+    key.position.set(10, 14, 12);
+    key.castShadow = true;
+    key.shadow.mapSize.set(1024, 1024);
+    const span = Math.max(6, floorRadius * 0.7);
+    key.shadow.camera.left = -span;
+    key.shadow.camera.right = span;
+    key.shadow.camera.top = span;
+    key.shadow.camera.bottom = -span;
+    key.shadow.camera.near = 1;
+    key.shadow.camera.far = 80;
+    key.shadow.bias = -0.0005;
+    scene.add(key);
+
+    const fill = new THREE.DirectionalLight(0xdcebff, 0.55);
+    fill.position.set(-12, 8, -8);
+    scene.add(fill);
+  }
+  return scene;
+}
+
+/** Computes a tight perspective camera framing `box` from direction `dir` (normalized). */
+function frameCameraToBox(camera, box, dir, padding = 1.24) {
+  const center = new THREE.Vector3();
+  const size = new THREE.Vector3();
+  box.getCenter(center);
+  box.getSize(size);
+
+  const forward = dir.clone().normalize();
+  const worldUp = new THREE.Vector3(0, 1, 0);
+  const right = new THREE.Vector3().crossVectors(worldUp, forward);
+  if (right.lengthSq() < 1e-6) right.set(1, 0, 0);
+  else right.normalize();
+  const up = new THREE.Vector3().crossVectors(forward, right).normalize();
+
+  // Project all 8 AABB corners onto camera basis to get exact visible width/height/depth.
+  const xs = [box.min.x, box.max.x];
+  const ys = [box.min.y, box.max.y];
+  const zs = [box.min.z, box.max.z];
+  let maxRight = 0;
+  let maxUp = 0;
+  let maxFront = 0;
+  const v = new THREE.Vector3();
+  for (const x of xs) {
+    for (const y of ys) {
+      for (const z of zs) {
+        v.set(x - center.x, y - center.y, z - center.z);
+        maxRight = Math.max(maxRight, Math.abs(v.dot(right)));
+        maxUp = Math.max(maxUp, Math.abs(v.dot(up)));
+        maxFront = Math.max(maxFront, Math.abs(v.dot(forward)));
+      }
+    }
+  }
+
+  const vFov = (camera.fov * Math.PI) / 180;
+  const hFov = 2 * Math.atan(Math.tan(vFov / 2) * camera.aspect);
+  const distV = Math.max(0.25, maxUp) / Math.tan(vFov / 2);
+  const distH = Math.max(0.25, maxRight) / Math.tan(hFov / 2);
+  const dist = Math.max(distV, distH) * padding + maxFront;
+
+  camera.position.copy(center).addScaledVector(forward, dist);
+  camera.near = Math.max(0.05, dist - maxFront * 3 - 5);
+  camera.far = dist + maxFront * 4 + 80;
+  camera.updateProjectionMatrix();
+  camera.lookAt(center);
+}
+
+function drawTruncatedText(ctx, text, x, y, maxWidth) {
+  const safe = String(text ?? "").replace(/[\r\n\t]+/g, " ").trim();
+  if (ctx.measureText(safe).width <= maxWidth) {
+    ctx.fillText(safe, x, y);
+    return;
+  }
+  let out = safe;
+  while (out.length > 1 && ctx.measureText(`${out}…`).width > maxWidth) {
+    out = out.slice(0, -1);
+  }
+  ctx.fillText(`${out}…`, x, y);
+}
+
+function makeOffscreenWebGL(w, h) {
+  const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+  renderer.setPixelRatio(1);
+  renderer.setSize(w, h);
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.05;
+  return renderer;
+}
+
+async function renderSingle(design) {
+  const hasLight = Boolean(design.light && design.light.strength > 0 && design.light.reach > 0);
+  const headerH = 44;
+  const panelW = 480;
+  const panelH = 420;
+  const captionH = 28;
+  const rowH = panelH + captionH;
+  const totalW = panelW * 2;
+  const totalH = headerH + rowH * (hasLight ? 2 : 1);
+
+  const sheet = document.getElementById("sheet");
+  sheet.width = totalW;
+  sheet.height = totalH;
+  const ctx = sheet.getContext("2d");
+
+  ctx.fillStyle = "#edf0f5";
+  ctx.fillRect(0, 0, totalW, totalH);
+
+  // Header bar (plain text only)
+  ctx.fillStyle = "#1e2736";
+  ctx.fillRect(0, 0, totalW, headerH);
+  ctx.fillStyle = "#f2f5fa";
+  ctx.font = "600 18px system-ui, sans-serif";
+  ctx.textBaseline = "middle";
+  ctx.textAlign = "left";
+  const sz = `${design.naturalSize.x.toFixed(2)}×${design.naturalSize.y.toFixed(2)}×${design.naturalSize.z.toFixed(2)}m`;
+  drawTruncatedText(ctx, `${design.name}  ·  ${sz}  ·  by ${design.makerName}`, 16, headerH / 2, totalW - 32);
+
+  const built = await buildDesignObject(design);
+  const maxExtent = Math.max(built.size.x, built.size.y, built.size.z, PERSON_HEIGHT);
+  const floorRadius = Math.max(4, maxExtent * 2.4);
+  const person = makePersonFigure();
+  const renderer = makeOffscreenWebGL(panelW, panelH);
+  const camera = new THREE.PerspectiveCamera(36, panelW / panelH, 0.05, 200);
+
+  const lightY = Math.max(0.25, built.size.y * 0.72);
+
+  function renderPanel(dark, sideView, destX, destY, caption) {
+    const scene = makeStudioScene(dark, floorRadius);
+    scene.add(built.object);
+    scene.add(person);
+
+    const gap = Math.max(0.35, Math.min(0.9, Math.max(built.size.x, built.size.z) * 0.14));
+    if (sideView) {
+      // Camera sits on +X; place person along -Z so it stands cleanly beside the profile.
+      person.position.set(0, 0, -(built.size.z / 2 + gap + 0.25));
+      person.rotation.y = Math.PI / 2;
+    } else {
+      // Camera sits on +Z; place person along +X so it stands cleanly beside the front.
+      person.position.set(built.size.x / 2 + gap + 0.25, 0, 0);
+      person.rotation.y = 0;
+    }
+
+    if (dark && hasLight) {
+      const pl = new THREE.PointLight(
+        new THREE.Color(design.light.color),
+        design.light.strength * POINT_LIGHT_INTENSITY_SCALE,
+        design.light.reach,
+        POINT_LIGHT_DECAY,
+      );
+      pl.position.set(0, lightY, 0);
+      scene.add(pl);
+      const orb = makeGlowOrb(design.light);
+      orb.position.set(0, lightY, 0);
+      scene.add(orb);
+    }
+
+    const comboBox = new THREE.Box3().setFromObject(built.object);
+    comboBox.union(new THREE.Box3().setFromObject(person));
+    const dir = sideView ? new THREE.Vector3(1, 0.22, 0.08) : new THREE.Vector3(0.08, 0.22, 1);
+    frameCameraToBox(camera, comboBox, dir, 1.24);
+    renderer.render(scene, camera);
+
+    ctx.drawImage(renderer.domElement, destX, destY);
+
+    // Panel caption bar
+    ctx.fillStyle = dark ? "#141d30" : "#dfe5ef";
+    ctx.fillRect(destX, destY + panelH, panelW, captionH);
+    ctx.fillStyle = dark ? "#dbe6fa" : "#223044";
+    ctx.font = "500 13px system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    drawTruncatedText(ctx, caption, destX + panelW / 2, destY + panelH + captionH / 2, panelW - 16);
+  }
+
+  renderPanel(false, false, 0, headerH, "Front (with 1.75m person)");
+  renderPanel(false, true, panelW, headerH, "Side (with 1.75m person)");
+
+  if (hasLight) {
+    renderPanel(true, false, 0, headerH + rowH, "Front (in the dark)");
+    renderPanel(true, true, panelW, headerH + rowH, "Side (in the dark)");
+  }
+
+  // Subtle vertical divider between front and side
+  ctx.fillStyle = "rgba(30, 39, 54, 0.22)";
+  ctx.fillRect(panelW - 1, headerH, 2, totalH - headerH);
+
+  renderer.dispose();
+  window.__designMeta = { mode: "single", width: totalW, height: totalH, hasDarkRow: hasLight };
+}
+
+async function renderForSale(payload) {
+  const items = payload.items || [];
+  const count = items.length;
+  const cols = count <= 1 ? 1 : count === 2 ? 2 : count <= 4 ? 2 : count <= 9 ? 3 : 4;
+  const rows = Math.max(1, Math.ceil(count / cols));
+
+  const headerH = 48;
+  const cellW = cols === 4 ? 280 : cols === 3 ? 320 : 380;
+  const thumbH = cols === 4 ? 220 : 250;
+  const labelH = 54;
+  const cellH = thumbH + labelH;
+  const pad = 12;
+
+  const totalW = cols * cellW + (cols + 1) * pad;
+  const totalH = headerH + rows * cellH + (rows + 1) * pad;
+
+  const sheet = document.getElementById("sheet");
+  sheet.width = totalW;
+  sheet.height = totalH;
+  const ctx = sheet.getContext("2d");
+
+  ctx.fillStyle = "#e3e8f0";
+  ctx.fillRect(0, 0, totalW, totalH);
+
+  // Header bar (plain text only)
+  ctx.fillStyle = "#1e2736";
+  ctx.fillRect(0, 0, totalW, headerH);
+  ctx.fillStyle = "#f2f5fa";
+  ctx.font = "600 18px system-ui, sans-serif";
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  const headerText =
+    payload.totalPages > 1
+      ? `Designs for sale — page ${payload.page} of ${payload.totalPages} (${payload.total} total)`
+      : `Designs for sale (${payload.total})`;
+  drawTruncatedText(ctx, headerText, 16, headerH / 2, totalW - 32);
+
+  const renderer = makeOffscreenWebGL(cellW, thumbH);
+  const camera = new THREE.PerspectiveCamera(36, cellW / thumbH, 0.05, 200);
+
+  for (let i = 0; i < count; i++) {
+    const design = items[i];
+    const col = i % cols;
+    const row = Math.floor(i / cols);
+    const x = pad + col * (cellW + pad);
+    const y = headerH + pad + row * (cellH + pad);
+
+    const built = await buildDesignObject(design);
+    const maxExtent = Math.max(built.size.x, built.size.y, built.size.z, 0.5);
+    const scene = makeStudioScene(false, Math.max(3, maxExtent * 2.2));
+    scene.add(built.object);
+
+    frameCameraToBox(camera, built.box, new THREE.Vector3(0.48, 0.34, 0.92), 1.28);
+    renderer.render(scene, camera);
+
+    // Cell card
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(x, y, cellW, cellH);
+    ctx.drawImage(renderer.domElement, x, y);
+
+    // Subtle border
+    ctx.strokeStyle = "#c5cfde";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x + 0.5, y + 0.5, cellW - 1, cellH - 1);
+
+    // Plain-text name, maker, and price under each picture
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = "#162030";
+    ctx.font = "600 15px system-ui, sans-serif";
+    drawTruncatedText(ctx, design.name, x + 10, y + thumbH + 18, cellW - 20);
+
+    ctx.fillStyle = "#485870";
+    ctx.font = "500 13px system-ui, sans-serif";
+    const priceLabel = `${design.licencePrice} ${design.licencePrice === 1 ? "log" : "logs"}`;
+    const glowTag = design.light ? " · glows" : "";
+    drawTruncatedText(ctx, `by ${design.makerName} · ${priceLabel}${glowTag}`, x + 10, y + thumbH + 39, cellW - 20);
+  }
+
+  renderer.dispose();
+  window.__designMeta = { mode: "for-sale", width: totalW, height: totalH, itemCount: count };
+}
+
+const params = new URLSearchParams(location.search);
+const mode = params.get("mode") || "single";
+const dataQs = new URLSearchParams();
+if (mode === "for-sale") {
+  dataQs.set("forSale", "1");
+  dataQs.set("page", params.get("page") || "1");
+  if (params.get("pageSize")) dataQs.set("pageSize", params.get("pageSize"));
+} else {
+  dataQs.set("name", params.get("name") || "");
+}
+
+const res = await fetch(`/api/design-render-data?${dataQs.toString()}`);
+if (!res.ok) throw new Error(`design render data failed: ${res.status}`);
+const payload = await res.json();
+if (payload.mode === "for-sale") {
+  await renderForSale(payload);
+} else {
+  await renderSingle(payload.design);
+}
+window.__rendered = true;
+</script>
+</body>
+</html>
