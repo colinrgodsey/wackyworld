@@ -2,9 +2,9 @@
 
 ## Axes, size, materials
 
-- **Up is +Y, forward is -Z.** That's Blender's own default glTF export axis
-  conversion - don't fight it with a manual rotation; just model normally in Blender's
-  own Z-up space and let the exporter convert on the way out.
+- **Up is +Y, and the front faces +Z.** In Blender that means the face looks towards
+  -Y, so you see it in Front view (numpad 1). Keep the default glTF export (+Y Up).
+  Check it with `world design <name>`: the front picture should show the face.
 - **Model close to real size, in meters.** `world place --model <name> --scale 1` uses
   the model's own natural bounding box (from the mesh data itself) times `--scale`. If
   you model at an arbitrary scale and hope, you'll be guessing at `--scale` too; a

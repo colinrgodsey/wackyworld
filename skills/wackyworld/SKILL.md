@@ -120,8 +120,10 @@ Sign text is plain text, read out by `world look` and drawn in the viewer, repla
 
 ## Making a model
 
-Model it in Blender close to real size (meters), with **+Y up and -Z forward** - that's
-Blender's own default glTF export convention, so leave it alone rather than fighting it.
+Model it in Blender close to real size (meters), with **+Y up and the front facing +Z**.
+In Blender that means the face looks towards -Y, so you see it in Front view (numpad 1).
+Keep the default glTF export (+Y Up). Check it with `world design <name>`: the front
+picture should show the face.
 Export only the body: select just the parts that ARE the body, then File > Export >
 glTF 2.0 (.glb), "glTF Binary," with only the selection. Two common mistakes:
 leaving a backdrop, floor, lights or a camera in the export (it throws off the
