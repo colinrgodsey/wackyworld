@@ -1,0 +1,77 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>html,body{margin:0;background:#1a1a2a;} canvas{display:block;}</style>
+</head>
+<body>
+<script type="importmap">
+{ "imports": {
+  "three": "/node_modules/three/build/three.module.js",
+  "three/addons/": "/node_modules/three/examples/jsm/"
+} }
+</script>
+<script type="module">
+import * as THREE from "three";
+import { buildScene, makeRenderer, fetchScene } from "/scene.js";
+
+// FOV_DEGREES must match the horizontal half-angle used by the server's word-list
+// computation (world-state.ts VIEW_HALF_ANGLE_DEG), so the picture and the words
+// describe the same cone - a list in words that matches each other.
+const FOV_DEGREES = 70;
+
+const params = new URLSearchParams(location.search);
+const width = Number(params.get("w") || 960);
+const height = Number(params.get("h") || 540);
+const fov = Number(params.get("fov") || FOV_DEGREES);
+
+const renderer = makeRenderer(width, height);
+document.body.appendChild(renderer.domElement);
+
+const data = await fetchScene();
+const eyeAgentId = params.get("eye");
+// Prioritize real PointLights around the agent's own eye (or overview target) so nearby
+// lanterns, campfires, and beacons always illuminate what is in frame.
+let focusPos = new THREE.Vector3(Number(params.get("tx") ?? 0), Number(params.get("ty") ?? 0), Number(params.get("tz") ?? 0));
+if (eyeAgentId != null) {
+  const eyeBody = (data.bodies || []).find((b) => b.kind === "agent" && b.agentId === Number(eyeAgentId));
+  if (eyeBody) {
+    focusPos = new THREE.Vector3(eyeBody.x, eyeBody.y + eyeBody.sizeY * 0.4, eyeBody.z);
+  }
+}
+const { scene, agents, lighting } = await buildScene(data, { focusPos });
+window.__renderLighting = lighting;
+
+const camera = new THREE.PerspectiveCamera(fov, width / height, 0.1, 800);
+
+if (eyeAgentId != null && agents.has(Number(eyeAgentId))) {
+  const a = agents.get(Number(eyeAgentId));
+  // You don't see your own bust from inside your own eyes - remove it so the camera,
+  // which sits inside that mesh's bounding box, doesn't render from inside solid geometry.
+  scene.remove(a.object);
+  camera.position.copy(a.eye);
+  // `pitch` (degrees, positive = up) tilts this one picture's camera only - the body's
+  // own yaw and where it walks next are untouched. Absent/0 is straight ahead.
+  const pitch = (Number(params.get("pitch") || 0) * Math.PI) / 180;
+  const lookAt = a.eye.clone().add(
+    new THREE.Vector3(Math.sin(a.yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(a.yaw) * Math.cos(pitch)),
+  );
+  camera.lookAt(lookAt);
+} else {
+  // Overview / free camera shot: defaults to a wide elevated view of the ~120m island,
+  // matching the viewer's opening framing; cx/cy/cz and tx/ty/tz allow custom viewpoints.
+  const cx = Number(params.get("cx") ?? 66);
+  const cy = Number(params.get("cy") ?? 42);
+  const cz = Number(params.get("cz") ?? 72);
+  const tx = Number(params.get("tx") ?? 0);
+  const ty = Number(params.get("ty") ?? 0);
+  const tz = Number(params.get("tz") ?? 0);
+  camera.position.set(cx, cy, cz);
+  camera.lookAt(tx, ty, tz);
+}
+
+renderer.render(scene, camera);
+window.__rendered = true;
+</script>
+</body>
+</html>
