@@ -1758,7 +1758,30 @@ export function doBody(agent: AgentRow, modelName: string, scale: number, color?
       body.id,
     );
     logAction(agent.id, "body", { modelName, scale: s, ...(shape ? { shape, color: bodyColor } : {}) });
-    return finishAction(agent, shape ? `became a ${bodyColor} ${shape}` : `became ${modelName}`);
+    return finishAction(agent, `${shape ? `became a ${bodyColor} ${shape}` : `became ${modelName}`} - use \`world body --own\` to go back to your own body`);
+  });
+}
+
+/** Takes a worn shape or model off and goes back to the body the agent started
+ * with: the admin-set bust when there is one, otherwise the plain default
+ * figure. Always says what that is, so the agent never has to guess. */
+export function doOwnBody(agent: AgentRow) {
+  return runRecordedAction(() => {
+    chargeAction(agent.id);
+    const body = ensureBody(agent);
+    db.prepare("UPDATE bodies SET size_x=?, size_y=?, size_z=?, model_version_id=NULL, color=?, updated_at=? WHERE id=?").run(
+      0.8,
+      1.8,
+      0.8,
+      agent.color,
+      now(),
+      body.id,
+    );
+    logAction(agent.id, "body-own", {});
+    if (agent.bust_model) {
+      return finishAction(agent, `back to your own body - your ${agent.bust_model} bust`);
+    }
+    return finishAction(agent, "back to your own body - you never had a bust, so you wear the plain default figure");
   });
 }
 
