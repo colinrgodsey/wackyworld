@@ -48,6 +48,7 @@ const USAGE =
   "         (directions follow world axes, not the way you face: forward=+z, backward=-z, left=+x, right=-x)\n" +
   "       world model <add|list|remove> [name] [--flag value ...]\n" +
   "       world body <shape|model> [--shapeKind <shape>] [--color <hex>] [--scale <n>]\n" +
+  "       world body --own        # back to the body you started with (your bust, or the plain default figure)\n" +
   "       world licence <issue|give> <agent> <model>\n" +
   "       world swap <offer <agent> --give body:<id>,licence:<id>|licence:<design>,logs:<n> --want ...|accept|withdraw|decline <id>|list>\n" +
   "       world wallet (free: your logs and latest payments)\n" +
@@ -96,8 +97,19 @@ async function main() {
     await writeAll(process.stdout, `${USAGE}\n`);
     return;
   }
-  if (verb === "push" && (rest.includes("--help") || rest.includes("-h"))) {
-    await writeAll(process.stdout, `${PUSH_HELP}\n`);
+  // --help / -h anywhere prints help and sends nothing: no verb may act
+  // when the caller only asked for help.
+  if (rest.includes("--help") || rest.includes("-h")) {
+    if (verb === "push") {
+      await writeAll(process.stdout, `${PUSH_HELP}\n`);
+    } else if (verb === "design") {
+      await writeAll(
+        process.stdout,
+        "usage: world design <name> [--save <path>]\n       world design --for-sale [--page <n>] [--save <path>]\n",
+      );
+    } else {
+      await writeAll(process.stdout, `${USAGE}\n`);
+    }
     return;
   }
 
@@ -221,13 +233,6 @@ async function main() {
   // like `world picture` so sandboxed wackypub agents see the image scratchpad, and prints
   // the plain-text details on stderr right below it (or to stdout with `--save <path>`). ----
   if (verb === "design") {
-    if (rest.includes("--help") || rest.includes("-h")) {
-      await writeAll(
-        process.stdout,
-        "usage: world design <name> [--save <path>]\n       world design --for-sale [--page <n>] [--save <path>]\n",
-      );
-      return;
-    }
     const positional = rest[0] && !rest[0].startsWith("--") ? rest[0] : null;
     const args = parseArgs(positional ? rest.slice(1) : rest);
     const token = await requireToken(args);

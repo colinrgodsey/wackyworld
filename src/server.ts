@@ -20,6 +20,7 @@ import {
   doLocate,
   doCarry,
   doBody,
+  doOwnBody,
   doRemove,
   doPush,
   doRespawn,
@@ -323,6 +324,10 @@ ${pictureNote}` : lookReplyMessage(agent, freshBody, notices),
         );
         break;
       case "body": {
+        if (a.own === true || a.own === "true") {
+          result = doOwnBody(agent);
+          break;
+        }
         const shape = a.shapeKind ? normalizeBuiltinShapeName(str(a.shapeKind)) : null;
         if (a.shapeKind && !shape) throw new ActionError(`unknown shape kind "${str(a.shapeKind)}"`);
         result = doBody(agent, shape ? builtinModelName(shape) : str(a.model), num(a.scale, 1), str(a.color) || undefined);
